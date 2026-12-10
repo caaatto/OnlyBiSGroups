@@ -1,0 +1,7 @@
+package-as: OnlyBiS_Groups
+
+ignore:
+  - README.md
+  - README.de.md
+  - Screenshots
+  - .github

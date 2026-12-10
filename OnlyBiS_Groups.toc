@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Only BiS Groups
+## Notes: The best way to farm BiS is with friends. Plans dungeon groups from the Only BiS lists of guild members and friends, so nobody rolls against a group member.
+## Notes-deDE: BiS farmt man am besten mit Freunden. Plant Dungeongruppen aus den Only-BiS-Listen von Gildenmitgliedern und Freunden, damit niemand gegen ein Gruppenmitglied würfelt.
+## Author: Catto
+## Version: 0.1.0
+## IconTexture: Interface\Icons\INV_Misc_GroupLooking
+## Dependencies: OnlyBiS
+## SavedVariablesPerCharacter: OnlyBiSGroupsDB
+
+Locale.lua
+Core.lua
+Plan.lua
+Window.lua
