@@ -17,7 +17,7 @@ Braucht das Addon Only BiS.
 - **Meine Gruppe**: ein gemeinsamer Plan für eure fünf, aufgebaut wie die Plan-Ansicht von Only BiS: jeder Dungeon, jeder Boss, jedes Teil und wer es will. Sie folgt deiner echten Gruppe, sobald ihr gruppiert seid, sonst der Gruppe aus dem Plan.
 - **Team**: eine feste Besetzung aus bis zu zehn Spielern, die nach dem Ausloggen bestehen bleibt. Du behältst die zuletzt bekannten Wünsche aller, siehst wer online ist und klickst Mitglieder rein oder raus, um für die zu planen, die heute spielen. Der Beitritt zu einem Team wird einmal abgefragt; danach teilen Teammitglieder ihre offenen Teile miteinander, wann immer sie online sind, bis sie das Team verlassen.
 - **Filter**: Umschalten zwischen allen Upgrades und nur BiS. Mit nur BiS zählt für Gruppen, Dungeons und Überschneidungen nur das beste Teil pro Platz, das ein Dungeon droppen kann. Ist das eigentliche BiS eines Platzes hergestellt oder gekauft, rückt der beste Drop nach.
-- **Spec fürs Team**: In der Team-Ansicht wählst du, welche deiner Listen du teilst, zum Beispiel die Heilerliste, während dein eigenes Fenster auf Schaden bleibt. Braucht Only BiS 14.7.2 oder neuer.
+- **Spec fürs Team**: Im Dropdown über dem Pool wählst du, welche deiner Listen du teilst, zum Beispiel die Heilerliste, während dein eigenes Fenster auf Schaden bleibt. Braucht Only BiS 14.7.2 oder neuer.
 - **Rolle**: kommt aus deiner Only BiS Liste oder wird mit dem Rollenknopf von Hand gesetzt.
 - **Plan teilen**: schickt deinen Plan an alle im Pool, damit alle dieselben Gruppen sehen.
 

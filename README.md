@@ -18,7 +18,7 @@ Needs the Only BiS addon.
 - **Team**: a fixed roster of up to ten players that stays after a relog. You keep everyone's last known wishes, see who is online, and click members in or out to plan for whoever plays today. Joining a team is asked once; after that team members share their open items with each other whenever they are online, until they leave the team.
 - **Filter**: switch between all upgrades and only BiS. With only BiS, groups, dungeons and conflicts count nothing but the best item per slot that a dungeon can drop. If the real BiS of a slot is crafted or bought, the best drop takes its place.
 - **Role**: taken from your Only BiS list, or set by hand with the role button.
-- **Spec for the team**: in the Team view you pick which of your lists you share, for example your healer list while your own window stays on damage. Needs Only BiS 14.7.2 or newer.
+- **Spec for the team**: with the dropdown above the pool you pick which of your lists you share, for example your healer list while your own window stays on damage. Needs Only BiS 14.7.2 or newer.
 - **Share plan**: sends your plan to everyone in the pool, so all look at the same groups.
 
 ## Commands

@@ -272,7 +272,7 @@ end
 local function planRows(plan)
     local rows = {}
     if plan.players < 2 then
-        hint(rows, L["Join the guild pool or invite players by whisper. Only players who join share their open items."])
+        hint(rows, L["Join the guild pool or invite players by whisper."])
         return rows
     end
     for i, group in ipairs(plan.groups) do groupRows(rows, i, group) end
@@ -321,14 +321,13 @@ end
 local function dungeonRows(plan)
     local rows = {}
     if plan.players < 2 then
-        hint(rows, L["Join the guild pool or invite players by whisper. Only players who join share their open items."])
+        hint(rows, L["Join the guild pool or invite players by whisper."])
         return rows
     end
     if #plan.dungeons == 0 then
         hint(rows, L["No dungeon is needed by more than one player."])
         return rows
     end
-    hint(rows, "|cff808080" .. L["Best run per dungeon with everyone in the pool. Shared loot wishes are shown here, not avoided."] .. "|r")
     for i = 1, math.min(15, #plan.dungeons) do
         local d = plan.dungeons[i]
         if section(rows, d, "d" .. d.name, i == 1) then
@@ -389,7 +388,7 @@ end
 local function myRows(players, shared)
     local rows = {}
     if #players < 2 then
-        hint(rows, L["Join the guild pool or invite players by whisper. Only players who join share their open items."])
+        hint(rows, L["Join the guild pool or invite players by whisper."])
         return rows
     end
     local members = partyMembers(players)
@@ -427,15 +426,8 @@ local function teamRows()
         if p.plays then playing[#playing + 1] = p end
     end
     add(rows, { kind = "title", left = L["Team"], right = L["%d members, %d online"]:format(#list, online), rightWidth = 220, font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
-    local specs = G:Specs()
-    if #specs > 1 then
-        local title, chosen = G:Spec()
-        local name = HB.L and HB.L[title] or title
-        if not chosen then name = name .. " (" .. L["Automatic"] .. ")" end
-        add(rows, { kind = "action", action = "spec", icon = PLUS, indent = 4, left = "|cffffd200" .. L["Your list for pool and team: %s"]:format("|cffffffff" .. name .. "|r") .. "|r", right = "|cff808080" .. L["click to change"] .. "|r", rightWidth = 130 })
-    end
     if #list < 2 then
-        hint(rows, L["Your team is empty. Get players into your pool, then add them to the team. A team stays after a relog, and you keep seeing what everyone needs."])
+        hint(rows, L["Your team is empty."])
     end
     for _, p in ipairs(list) do
         local state = p.live and "|cff40ff40" .. L["online"] .. "|r" or "|cff808080" .. L["offline"] .. "|r"
@@ -458,7 +450,7 @@ local function teamRows()
         add(rows, { kind = "space", height = 10 })
     end
     if #playing < 2 then
-        if #list > 1 then hint(rows, L["Nobody else from the team plays right now. Click a member to plan with them anyway."]) end
+        if #list > 1 then hint(rows, L["Nobody else from the team plays right now."]) end
         return rows
     end
     if #playing > 5 then
@@ -506,16 +498,6 @@ local function rowClick(self, mouse)
     if not m then return end
     if m.member then
         if mouse == "RightButton" then G:TeamRemove(m.member) else G:TeamToggle(m.member) end
-    elseif m.action == "spec" then
-        local specs, current, chosen = G:Specs(), G:Spec()
-        local nextTitle = specs[1]
-        if chosen then
-            nextTitle = nil
-            for i, title in ipairs(specs) do
-                if title == current then nextTitle = specs[i + 1] end
-            end
-        end
-        G:SetSpec(nextTitle)
     elseif m.action == "add" then
         G:TeamAddPool()
     elseif m.action == "ping" then
@@ -612,6 +594,28 @@ local function poolLines(players)
     return lines
 end
 
+local function specMenu(_, root)
+    local active = HB.SPEC and HB.SPEC.title or "?"
+    root:CreateRadio(L["Automatic"] .. ": " .. (HB.L and HB.L[active] or active), function() return not select(2, G:Spec()) end, function() G:SetSpec(nil) end)
+    for _, title in ipairs(G:Specs()) do
+        root:CreateRadio(HB.L and HB.L[title] or title, function()
+            local current, chosen = G:Spec()
+            return chosen and current == title
+        end, function() G:SetSpec(title) end)
+    end
+end
+
+local function specDropdown(parent)
+    local ok, dd = pcall(CreateFrame, "DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+    if ok and dd and dd.SetupMenu then
+        dd:SetupMenu(specMenu)
+        return dd
+    end
+    return button(parent, L["My list"], function(owner)
+        if MenuUtil and MenuUtil.CreateContextMenu then MenuUtil.CreateContextMenu(owner, specMenu) end
+    end)
+end
+
 local function roleLabel()
     local forced = G.db and G.db.role
     local name = L[G.ROLE_NAMES[G:Role()]]
@@ -670,9 +674,20 @@ local function build()
     frame.mine:SetPoint("RIGHT", frame.leave, "LEFT", -6, 0)
 
     local left = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-    left:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -60)
+    left:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -86)
     left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 8, 36)
     left:SetWidth(LEFT)
+    frame.specLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    frame.specLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -66)
+    frame.specLabel:SetText(L["My list"] .. ":")
+    if #G:Specs() > 1 then
+        frame.spec = specDropdown(frame)
+        frame.spec:SetPoint("LEFT", frame.specLabel, "RIGHT", 6, 0)
+        frame.spec:SetWidth(LEFT - 12 - (frame.specLabel:GetStringWidth() or 50))
+    else
+        frame.specName = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        frame.specName:SetPoint("LEFT", frame.specLabel, "RIGHT", 6, 0)
+    end
     frame.pool = scrollText(left, LEFT - 38)
 
     frame.views = {}
@@ -682,7 +697,7 @@ local function build()
             view = id
             Window:Refresh()
         end)
-        if previous then b:SetPoint("LEFT", previous, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 0) end
+        if previous then b:SetPoint("LEFT", previous, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 26) end
         frame.views[id] = b
         previous = b
     end
@@ -702,7 +717,7 @@ local function build()
     frame.filterLabel:SetText(L["Show:"])
 
     local right = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, -26)
+    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, 0)
     right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -8, 8)
     frame.plan = scrollArea(right, PANE)
 
@@ -776,6 +791,17 @@ function Window:Refresh()
     fit(frame.guild, G.guild and L["Leave guild pool"] or L["Join guild pool"])
     frame.guild:SetEnabled(G.guild or (IsInGuild and IsInGuild()) and true or false)
     fit(frame.role, roleLabel())
+    if frame.spec then
+        if frame.spec.GenerateMenu then
+            frame.spec:GenerateMenu()
+        else
+            local title, chosen = G:Spec()
+            frame.spec:SetText((HB.L and HB.L[title] or title) .. (chosen and "" or " (" .. L["Automatic"] .. ")"))
+        end
+    elseif frame.specName then
+        local title = G:Spec()
+        frame.specName:SetText(HB.L and HB.L[title] or title)
+    end
 end
 
 function Window:ShowShared()
