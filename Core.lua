@@ -9,11 +9,13 @@ G.ROLES = { "TANK", "HEAL", "DPS" }
 G.ROLE_NAMES = { TANK = "Tank", HEAL = "Healer", DPS = "Damage" }
 
 local STALE = 900
+local RESUME = 600
 local RESEND = 300
 local MAX_ITEMS = 60
+local MAX_TEAM = 9
 local ME = "*"
 
-local pool, parts, peers, invited, asked = {}, {}, {}, {}, {}
+local pool, parts, peers, invited, asked, owed = {}, {}, {}, {}, {}, {}
 G.pool = pool
 G.peers = peers
 
@@ -208,8 +210,8 @@ function G:ShareText(plan)
     return table.concat(groups, "|")
 end
 
-function G:Share()
-    local plan = self.Plan.Build(self:Players())
+function G:Share(players)
+    local plan = self.Plan.Build(players or self:Players())
     local count = 0
     for _ in pairs(pool) do count = count + 1 end
     for _, text in ipairs(chunked("S", "", self:ShareText(plan))) do sendAll(text) end
@@ -251,8 +253,181 @@ end
 
 local function allowed(key, channel)
     if channel == "GUILD" then return G.guild end
-    if channel == "WHISPER" then return peers[key] ~= nil or invited[key] ~= nil end
+    if channel == "WHISPER" then return peers[key] ~= nil or invited[key] ~= nil or G:InTeam(key) end
     return false
+end
+
+local function firstName(name)
+    return name:match("^(%S+)") or name
+end
+
+function G:Team()
+    local db = self.db
+    if not db then return { members = {}, off = {} } end
+    if type(db.team) ~= "table" or type(db.team.members) ~= "table" then db.team = { members = {}, off = {} } end
+    if type(db.team.off) ~= "table" then db.team.off = {} end
+    return db.team
+end
+
+function G:InTeam(key)
+    local db = self.db
+    return db ~= nil and type(db.team) == "table" and type(db.team.members) == "table" and db.team.members[key] ~= nil
+end
+
+function G:TeamSize()
+    local n = 0
+    for _ in pairs(self:Team().members) do n = n + 1 end
+    return n
+end
+
+function G:Live(key)
+    local p = pool[key]
+    return p ~= nil and not p.me and time() - p.at < STALE
+end
+
+function G:Online(name)
+    local key = keyOf(name)
+    if self:Live(key) then return true end
+    if C_FriendList and C_FriendList.GetFriendInfo then
+        local info = C_FriendList.GetFriendInfo(name)
+        local connected = info and plain(info.connected)
+        if connected ~= nil then return connected and true or false end
+    end
+    if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
+        for i = 1, math.min(GetNumGuildMembers() or 0, 1000) do
+            local member, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+            member = plain(member)
+            if member and keyOf(member) == key then return plain(online) and true or false end
+        end
+    end
+    return nil
+end
+
+function G:TeamList()
+    local team = self:Team()
+    local me = self:Me()
+    local list = { { key = me.key, name = me.name, role = me.role, class = me.class, spec = me.spec, items = me.items, me = true, live = true, plays = true } }
+    for key, saved in pairs(team.members) do
+        local live = self:Live(key)
+        local p = live and pool[key] or saved
+        local off = team.off[key]
+        local plays = live
+        if off ~= nil then plays = not off end
+        list[#list + 1] = { key = key, name = p.name, role = p.role, class = p.class, spec = p.spec, items = p.items, live = live, plays = plays, at = p.at }
+    end
+    table.sort(list, function(a, b)
+        if a.me ~= b.me then return a.me == true end
+        if a.live ~= b.live then return a.live == true end
+        return a.name < b.name
+    end)
+    return list
+end
+
+local function roster(skip)
+    local names, size = {}, 0
+    for key, p in pairs(G:Team().members) do
+        if key ~= skip and size + #p.name + 1 < 200 then
+            names[#names + 1] = p.name
+            size = size + #p.name + 1
+        end
+    end
+    return table.concat(names, ",")
+end
+
+function G:TeamAnnounce()
+    for key, p in pairs(self:Team().members) do
+        if self:Live(key) then
+            owed[key] = true
+            send("T;" .. token .. ";" .. roster(key), "WHISPER", p.name)
+        end
+    end
+end
+
+function G:TeamAdd(p)
+    local team = self:Team()
+    if not p or p.me or not p.key or team.members[p.key] or self:TeamSize() >= MAX_TEAM then return false end
+    team.members[p.key] = { key = p.key, name = p.name, role = p.role, class = p.class, spec = p.spec, items = p.items, at = p.at }
+    return true
+end
+
+function G:TeamAddPool()
+    local added = 0
+    for key, p in pairs(pool) do
+        if not p.me and self:TeamAdd(p) then
+            added = added + 1
+            if not peers[key] then peers[key] = p.name end
+        end
+    end
+    if added > 0 then
+        self:TeamAnnounce()
+        self:Start()
+    end
+    G.Print(L["Added %d players to the team."]:format(added))
+    self:Changed()
+end
+
+function G:TeamMerge(sender, names)
+    local team = self:Team()
+    local mine = plain(UnitName("player"))
+    local fresh = {}
+    local list = { sender }
+    for name in (names or ""):gmatch("[^,]+") do list[#list + 1] = name end
+    for _, name in ipairs(list) do
+        local key = keyOf(name)
+        if #name <= 40 and not name:find("[|;~#]") and not team.members[key] and (name == sender or firstName(name) ~= mine) and self:TeamSize() < MAX_TEAM then
+            local known = pool[key]
+            team.members[key] = { key = key, name = name, role = known and known.role or "DPS", class = known and known.class or "?", spec = known and known.spec or "?", items = known and known.items or {}, at = known and known.at or 0 }
+            fresh[#fresh + 1] = name
+        end
+    end
+    for _, name in ipairs(fresh) do
+        if name ~= sender and self:Online(name) then self:SendTo(name) end
+    end
+    self:Start()
+    self:Changed()
+end
+
+function G:TeamJoin(sender, names)
+    self:TeamMerge(sender, names)
+    peers[keyOf(sender)] = sender
+    self:SendTo(sender)
+    self:Changed()
+end
+
+function G:TeamPing(manual)
+    for key, p in pairs(self:Team().members) do
+        if not self:Live(key) then
+            local online = self:Online(p.name)
+            if online or (manual and online == nil) then self:SendTo(p.name) end
+        end
+    end
+    if manual then self:Start() end
+end
+
+function G:TeamRemove(key)
+    local team = self:Team()
+    local p = team.members[key]
+    if not p then return end
+    if self:Live(key) then send("X;" .. token, "WHISPER", p.name) end
+    team.members[key] = nil
+    team.off[key] = nil
+    self:Changed()
+end
+
+function G:TeamLeave()
+    for key in pairs(self:Team().members) do self:TeamRemove(key) end
+    self.db.team = nil
+    self:Changed()
+end
+
+function G:TeamToggle(key)
+    local team = self:Team()
+    if not team.members[key] then return end
+    local plays = self:Live(key)
+    if team.off[key] ~= nil then plays = not team.off[key] end
+    team.off[key] = plays
+    if team.off[key] == not self:Live(key) then team.off[key] = nil end
+    self:Changed()
 end
 
 local handlers = {}
@@ -284,13 +459,34 @@ function handlers.I(key, sender, channel)
     StaticPopup_Show("ONLYBIS_GROUPS_INVITE", sender, sender, sender)
 end
 
+function handlers.T(key, sender, channel, names)
+    if channel ~= "WHISPER" then return end
+    if G:InTeam(key) then
+        G:TeamMerge(sender, names)
+        return
+    end
+    local now = time()
+    if asked[key] and now - asked[key] < 60 then return end
+    asked[key] = now
+    StaticPopup_Show("ONLYBIS_GROUPS_TEAM", sender, nil, { sender = sender, names = names })
+end
+
+function handlers.X(key, sender, channel)
+    if channel ~= "WHISPER" or not G:InTeam(key) then return end
+    local team = G:Team()
+    team.members[key] = nil
+    team.off[key] = nil
+    G:Changed()
+end
+
 function handlers.N(key, sender, channel, role, class, spec, part, total, body)
     if not allowed(key, channel) or not G.ROLE_NAMES[role or ""] then return end
     local text = assemble(key, "N", part, total, body or "")
     if not text then return end
-    if channel == "WHISPER" and not peers[key] then
+    if channel == "WHISPER" and (not peers[key] or owed[key]) then
         peers[key] = sender
         invited[key] = nil
+        owed[key] = nil
         G:SendTo(sender)
     end
     local items = {}
@@ -301,6 +497,10 @@ function handlers.N(key, sender, channel, role, class, spec, part, total, body)
     local known = pool[key]
     if known and known.via == "WHISPER" and channel == "GUILD" then channel = "WHISPER" end
     pool[key] = { key = key, name = sender, role = role, class = (class or "?"):sub(1, 12), spec = (spec or "?"):sub(1, 40), items = items, at = time(), via = channel }
+    if G:InTeam(key) then
+        local p = pool[key]
+        G:Team().members[key] = { key = key, name = p.name, role = p.role, class = p.class, spec = p.spec, items = p.items, at = p.at }
+    end
     G:Changed()
 end
 
@@ -337,6 +537,12 @@ function G:Prune()
     for key, at in pairs(invited) do
         if now - at > STALE then invited[key] = nil end
     end
+    for key in pairs(peers) do
+        if not pool[key] and not invited[key] then
+            peers[key] = nil
+            changed = true
+        end
+    end
     for id, buf in pairs(parts) do
         if now - buf.at > 120 then parts[id] = nil end
     end
@@ -347,9 +553,10 @@ function G:Start()
     if self.ticker then return end
     self.ticker = C_Timer.NewTicker(60, function()
         G:Prune()
+        G:TeamPing()
         if G:Active() then
             G:Broadcast()
-        elseif not next(invited) then
+        elseif not next(invited) and G:TeamSize() == 0 then
             G.ticker:Cancel()
             G.ticker = nil
         end
@@ -366,11 +573,67 @@ function G:SetRole(role)
     self:Changed()
 end
 
+function G:Save()
+    if not self.db then return end
+    self.db.session = nil
+    if not self:Active() then return end
+    local saved = { at = time(), guild = self.guild or nil, peers = {}, pool = {}, shared = self.shared }
+    for key, name in pairs(peers) do saved.peers[key] = name end
+    for key, p in pairs(pool) do
+        if not p.me then saved.pool[key] = p end
+    end
+    self.db.session = saved
+end
+
+function G:Resume()
+    local saved = self.db and self.db.session
+    if not saved then return false end
+    self.db.session = nil
+    if type(saved) ~= "table" or type(saved.at) ~= "number" or time() - saved.at > RESUME then return false end
+    for key, name in pairs(type(saved.peers) == "table" and saved.peers or {}) do
+        if type(key) == "string" and type(name) == "string" then peers[key] = name end
+    end
+    for key, p in pairs(type(saved.pool) == "table" and saved.pool or {}) do
+        if type(p) == "table" and type(p.name) == "string" and type(p.items) == "table" and type(p.at) == "number" and G.ROLE_NAMES[p.role or ""] then
+            pool[key] = p
+        end
+    end
+    if type(saved.shared) == "table" and type(saved.shared.groups) == "table" and type(saved.shared.from) == "string" then self.shared = saved.shared end
+    if saved.guild and IsInGuild and IsInGuild() then self.guild = true end
+    if not self:Active() then
+        wipe(pool)
+        self.shared = nil
+        return false
+    end
+    self:Prune()
+    self:Start()
+    C_Timer.After(4, function()
+        if not G:Active() then return end
+        if G.guild then send("H;" .. token, "GUILD") end
+        G:Broadcast(true)
+    end)
+    self:Changed()
+    return true
+end
+
 StaticPopupDialogs["ONLYBIS_GROUPS_INVITE"] = {
     text = L["%s wants to plan dungeon groups with you. Share your open Only BiS items with %s?"],
     button1 = L["Yes"],
     button2 = L["No"],
     OnAccept = function(self, data) G:Accept(data or self.data) end,
+    timeout = 60,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+StaticPopupDialogs["ONLYBIS_GROUPS_TEAM"] = {
+    text = L["%s invites you to a farm team. Team members share their open Only BiS items with each other whenever they are online, until you leave the team. Join?"],
+    button1 = L["Yes"],
+    button2 = L["No"],
+    OnAccept = function(self, data)
+        data = data or self.data
+        G:TeamJoin(data.sender, data.names)
+    end,
     timeout = 60,
     whileDead = true,
     hideOnEscape = true,
@@ -387,7 +650,13 @@ events:SetScript("OnEvent", function(_, event, ...)
         OnlyBiSGroupsDB = OnlyBiSGroupsDB or {}
         G.db = OnlyBiSGroupsDB
         if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(G.PREFIX) end
+        G:Resume()
+        if G:TeamSize() > 0 then
+            G:Start()
+            C_Timer.After(8, function() G:TeamPing() end)
+        end
     elseif event == "PLAYER_LOGOUT" then
+        G:Save()
         if G:Active() then sendAll("B;" .. token) end
     end
 end)

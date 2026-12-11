@@ -3,18 +3,30 @@ local HB = OnlyBiS
 local L = G.L
 
 local GetItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+local GetItemIcon = C_Item and C_Item.GetItemIconByID or GetItemIcon
 
 local Window = {}
 G.Window = Window
 
-local WIDTH, HEIGHT, LEFT = 780, 520, 230
-local ROLE_ICON = { TANK = "|cff6699ffT|r", HEAL = "|cff66ff66H|r", DPS = "|cffff6666D|r" }
-local RANK_COLOR = { "|cffff8000", "|cffa335ee", "|cff0070dd", "|cff9d9d9d" }
-local frame, showShared, view
-
+local WIDTH, HEIGHT, LEFT = 860, 560, 220
+local PANE = WIDTH - LEFT - 56
+local ROW = 20
 local ICON = "Interface\\Icons\\INV_Misc_GroupLooking"
 local LIST_ICON = "Interface\\Icons\\INV_10_Specialization_ProfessionBook_Tailoring_Color2"
+local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+local PLUS, MINUS = "Interface\\Buttons\\UI-PlusButton-Up", "Interface\\Buttons\\UI-MinusButton-Up"
 local TAB_TOP, TAB_STEP = 28, 46
+local ROLE_LETTER = { TANK = "|cff6699ffT|r", HEAL = "|cff66ff66H|r", DPS = "|cffff6666D|r" }
+local ROLE_ATLAS = { TANK = "roleicon-tiny-tank", HEAL = "roleicon-tiny-healer", DPS = "roleicon-tiny-dps" }
+local RANK_HEX = { "ff8000", "a335ee", "0070dd", "9d9d9d" }
+local BG_TITLE = { 1, 0.82, 0, 0.14 }
+local BG_SECTION = { 1, 1, 1, 0.07 }
+local BG_CONTESTED = { 1, 0.15, 0.15, 0.13 }
+local VIEWS = { "groups", "dungeons", "group", "team" }
+local VIEW_LABEL = { groups = "Groups", dungeons = "Dungeons", group = "My group", team = "Team" }
+local READY, WAITING, NOT_READY = "Interface\\RaidFrame\\ReadyCheck-Ready", "Interface\\RaidFrame\\ReadyCheck-Waiting", "Interface\\RaidFrame\\ReadyCheck-NotReady"
+local frame, showShared, view
+local open, roleMarkup, rowPool = {}, {}, {}
 
 local function sideTab(parent, index, icon, text, checked, onClick)
     local ok, b = pcall(CreateFrame, "Button", nil, parent, "LargeSideTabButtonTemplate")
@@ -68,35 +80,44 @@ local function fit(b, label)
     b:SetWidth(math.max(70, (fs and fs:GetStringWidth() or 50) + 24))
 end
 
-local function scrollText(parent, width)
+local function scrollArea(parent, width)
     local scroll = CreateFrame("ScrollFrame", nil, parent, "ScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 8, -8)
-    scroll:SetPoint("BOTTOMRIGHT", -28, 8)
+    scroll:SetPoint("TOPLEFT", 6, -6)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 6)
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(width, 10)
     scroll:SetScrollChild(content)
+    return content
+end
+
+local function scrollText(parent, width)
+    local content = scrollArea(parent, width)
     local fs = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    fs:SetPoint("TOPLEFT")
-    fs:SetWidth(width)
+    fs:SetPoint("TOPLEFT", 2, -2)
+    fs:SetWidth(width - 4)
     fs:SetJustifyH("LEFT")
     fs:SetJustifyV("TOP")
     fs:SetSpacing(3)
     content.text = fs
-    if content.SetHyperlinksEnabled then
-        content:SetHyperlinksEnabled(true)
-        content:SetScript("OnHyperlinkEnter", function(self, link)
-            GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-            GameTooltip:SetHyperlink(link)
-            GameTooltip:Show()
-        end)
-        content:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
-    end
     return content
 end
 
 local function setText(content, lines)
     content.text:SetText(table.concat(lines, "\n"))
-    content:SetHeight(math.max(10, content.text:GetStringHeight() or 10))
+    content:SetHeight(math.max(10, (content.text:GetStringHeight() or 10) + 4))
+end
+
+local function roleIcon(role)
+    local markup = roleMarkup[role]
+    if markup then return markup end
+    local atlas = ROLE_ATLAS[role]
+    if atlas and CreateAtlasMarkup and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        markup = CreateAtlasMarkup(atlas, 14, 14)
+    else
+        markup = ROLE_LETTER[role] or "?"
+    end
+    roleMarkup[role] = markup
+    return markup
 end
 
 local function classColor(p)
@@ -105,136 +126,218 @@ local function classColor(p)
     return "|cffffffff"
 end
 
+local function firstName(name)
+    return name and name:match("^(%S+)") or name
+end
+
 local function playerName(p)
     local name = classColor(p) .. p.name .. "|r"
     if p.me then name = name .. " |cff808080(" .. L["you"] .. ")|r" end
     return name
 end
 
+local function shortName(p)
+    return classColor(p) .. firstName(p.name) .. "|r"
+end
+
+local function place(name)
+    return HB.L and HB.L[name] or name
+end
+
 local function itemText(id, rank)
     local name, link = GetItemInfo(id)
     link = HB.Plain(link)
-    if link then return link end
-    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
-    Window.waiting = true
-    return (RANK_COLOR[rank] or "|cffffffff") .. "|Hitem:" .. id .. "|h[" .. (HB.Plain(name) or ("item:" .. id)) .. "]|h|r"
+    if not link then
+        if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        Window.waiting = true
+        link = "|cffffffff[" .. (HB.Plain(name) or ("item:" .. id)) .. "]|r"
+    end
+    local label = HB.RANK_NAMES and HB.RANK_NAMES[rank]
+    if not label then return link end
+    return link .. "  |cff" .. (RANK_HEX[rank] or RANK_HEX[4]) .. (HB.L and HB.L[label] or label) .. "|r"
 end
 
-local function poolLines(players)
-    local lines = { "|cffffd200" .. L["Pool"] .. "|r  " .. L["%d players"]:format(#players), "" }
-    for _, p in ipairs(players) do
-        lines[#lines + 1] = (ROLE_ICON[p.role] or "?") .. " " .. playerName(p)
-        lines[#lines + 1] = "    |cff808080" .. (HB.L and HB.L[p.spec] or p.spec) .. ", " .. L["%d wishes"]:format(#p.items) .. "|r"
+local function filtered(players)
+    if not (G.db and G.db.bisOnly) then return players end
+    local out = {}
+    for i, p in ipairs(players) do
+        local copy, items = {}, {}
+        for k, v in pairs(p) do copy[k] = v end
+        for _, it in ipairs(p.items or {}) do
+            if it.rank == 1 then items[#items + 1] = it end
+        end
+        copy.items = items
+        out[i] = copy
     end
-    return lines
+    return out
 end
 
-local function planLines(plan)
-    local lines = {}
-    if plan.players < 2 then
-        lines[1] = L["Join the guild pool or invite players by whisper. Only players who join share their open items."]
-        return lines
+local function isOpen(key, default)
+    if open[key] ~= nil then return open[key] end
+    return default
+end
+
+local function add(rows, row)
+    rows[#rows + 1] = row
+    return row
+end
+
+local function hint(rows, text)
+    add(rows, { kind = "text", left = text, wrap = true, indent = 2 })
+end
+
+local function lineup(rows, members, indent)
+    local names = {}
+    for i, p in ipairs(members) do names[i] = roleIcon(p.slot == "FLEX" and "DPS" or p.slot or p.role) .. " " .. playerName(p) end
+    add(rows, { kind = "lineup", left = table.concat(names, "   "), wrap = true, indent = indent or 4 })
+end
+
+local function itemRow(rows, item, indent)
+    local who = {}
+    for i = 1, math.min(4, #item.players) do who[i] = shortName(item.players[i].player) end
+    if #item.players > 4 then who[#who + 1] = "+" .. (#item.players - 4) end
+    add(rows, {
+        kind = "item", item = item.id, indent = indent, icon = GetItemIcon and GetItemIcon(item.id) or UNKNOWN_ICON, crop = true,
+        left = itemText(item.id, item.rank), right = table.concat(who, ", "), rightWidth = 190,
+        bg = #item.players > 1 and BG_CONTESTED or nil,
+    })
+end
+
+local function bossRows(rows, d, indent)
+    for _, boss in ipairs(d.bosses) do
+        add(rows, { kind = "boss", left = "|cffd0d0d0" .. place(boss.name) .. "|r", font = "GameFontNormalSmall", indent = indent, height = 18 })
+        for _, item in ipairs(boss.items) do itemRow(rows, item, indent + 8) end
     end
-    for i, group in ipairs(plan.groups) do
-        local names = {}
-        for j, p in ipairs(group.members) do names[j] = (ROLE_ICON[p.slot == "FLEX" and "DPS" or p.slot] or "?") .. " " .. playerName(p) end
-        lines[#lines + 1] = "|cffffd200" .. L["Group %d"]:format(i) .. "|r   " .. table.concat(names, "  ")
-        local notes = {}
+end
+
+local function section(rows, d, key, default, indent)
+    local shown = isOpen(key, default)
+    local right = L["%d players"]:format(d.players) .. ", " .. L["%d items"]:format(d.items)
+    if d.contested > 0 then right = right .. "  |cffff5050" .. L["%d contested"]:format(d.contested) .. "|r" end
+    add(rows, {
+        kind = "section", key = key, shown = shown, indent = indent or 0, icon = shown and MINUS or PLUS,
+        left = place(d.name), right = right, rightWidth = 230, font = "GameFontNormal", bg = BG_SECTION, height = 22,
+    })
+    return shown
+end
+
+local function groupRows(rows, index, group, title)
+    add(rows, { kind = "title", left = title or L["Group %d"]:format(index), right = L["%d players"]:format(#group.members), rightWidth = 120, font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
+    lineup(rows, group.members)
+    local notes = {}
+    if group.missing then
         if group.missing.TANK then notes[#notes + 1] = L["No tank"] end
         if group.missing.HEAL then notes[#notes + 1] = L["No healer"] end
         if group.missing.DPS > 0 then notes[#notes + 1] = L["%d free damage spots"]:format(group.missing.DPS) end
-        for _, p in ipairs(group.members) do
-            if p.flex then notes[#notes + 1] = p.name .. " " .. L["plays outside the usual role"] end
-        end
-        if #notes > 0 then lines[#lines + 1] = "   |cffff9900" .. table.concat(notes, ", ") .. "|r" end
-        if #group.conflicts == 0 then
-            lines[#lines + 1] = "   |cff40ff40" .. L["No shared loot wishes"] .. "|r"
-        else
-            local minor = 0
-            for _, wish in ipairs(group.conflicts) do
-                local who, rank = {}, 4
-                for j, p in ipairs(wish.players) do
-                    who[j] = p.name
-                    rank = math.min(rank, p.want[wish.id].rank)
+    end
+    for _, p in ipairs(group.members) do
+        if p.flex then notes[#notes + 1] = p.name .. " " .. L["plays outside the usual role"] end
+    end
+    for _, name in ipairs(group.unknown or {}) do notes[#notes + 1] = L["%s is not in your pool"]:format(name) end
+    if #notes > 0 then add(rows, { kind = "note", left = "|cffff9900" .. table.concat(notes, ", ") .. "|r", wrap = true, indent = 4 }) end
+    if #group.conflicts == 0 then
+        add(rows, { kind = "note", left = "|cff40ff40" .. L["No shared loot wishes"] .. "|r", indent = 4 })
+    else
+        local minor, listed = 0, false
+        for _, item in ipairs(group.conflicts) do
+            if item.rank <= 2 then
+                if not listed then
+                    add(rows, { kind = "boss", left = "|cffff5050" .. L["Wanted by more than one"] .. "|r", font = "GameFontNormalSmall", indent = 4, height = 18 })
+                    listed = true
                 end
-                if rank <= 2 then
-                    lines[#lines + 1] = "   |cffff4040" .. L["Both want:"] .. "|r " .. itemText(wish.id, rank) .. " |cffff4040(" .. table.concat(who, ", ") .. ")|r"
-                else
-                    minor = minor + 1
-                end
-            end
-            if minor > 0 then lines[#lines + 1] = "   |cffff9900" .. L["%d more shared wishes of lower rank"]:format(minor) .. "|r" end
-        end
-        for j = 1, math.min(6, #group.dungeons) do
-            local d = group.dungeons[j]
-            lines[#lines + 1] = "   |cffffffff" .. (HB.L and HB.L[d.name] or d.name) .. "|r  |cff808080" .. L["%d players"]:format(d.players) .. ", " .. L["%d items"]:format(d.items) .. "|r"
-            for _, row in ipairs(d.rows) do
-                local items = {}
-                for k = 1, math.min(5, #row.items) do items[k] = itemText(row.items[k].id, row.items[k].rank) end
-                if #row.items > 5 then items[#items + 1] = "+" .. (#row.items - 5) end
-                lines[#lines + 1] = "      " .. classColor(row.player) .. row.player.name .. "|r: " .. table.concat(items, " ")
-            end
-        end
-        lines[#lines + 1] = ""
-    end
-    if #plan.bench > 0 then
-        local names = {}
-        for i, p in ipairs(plan.bench) do names[i] = playerName(p) end
-        lines[#lines + 1] = "|cffffd200" .. L["Without a group"] .. "|r   " .. table.concat(names, ", ")
-    end
-    if #lines == 0 then lines[1] = L["Nobody in the pool needs a dungeon drop."] end
-    return lines
-end
-
-local function dungeonLines(plan)
-    local lines = {}
-    if plan.players < 2 then
-        lines[1] = L["Join the guild pool or invite players by whisper. Only players who join share their open items."]
-        return lines
-    end
-    if #plan.dungeons == 0 then
-        lines[1] = L["No dungeon is needed by more than one player."]
-        return lines
-    end
-    lines[1] = "|cff808080" .. L["Best run per dungeon with everyone in the pool. Shared loot wishes are shown here, not avoided."] .. "|r"
-    lines[2] = ""
-    for i = 1, math.min(15, #plan.dungeons) do
-        local d = plan.dungeons[i]
-        lines[#lines + 1] = "|cffffd200" .. (HB.L and HB.L[d.name] or d.name) .. "|r  |cff808080" .. L["%d players"]:format(d.players) .. ", " .. L["%d items"]:format(d.items) .. "|r"
-        for _, row in ipairs(d.rows) do
-            local items = {}
-            for k = 1, math.min(5, #row.items) do items[k] = itemText(row.items[k].id, row.items[k].rank) end
-            if #row.items > 5 then items[#items + 1] = "+" .. (#row.items - 5) end
-            lines[#lines + 1] = "   " .. (ROLE_ICON[row.player.role] or "?") .. " " .. playerName(row.player) .. ": " .. table.concat(items, " ")
-        end
-        local notes = {}
-        if d.missing.TANK then notes[#notes + 1] = L["Any tank"] end
-        if d.missing.HEAL then notes[#notes + 1] = L["Any healer"] end
-        if d.missing.DPS > 0 then notes[#notes + 1] = L["%d free damage spots"]:format(d.missing.DPS) end
-        if #notes > 0 then lines[#lines + 1] = "   |cff808080" .. table.concat(notes, ", ") .. "|r" end
-        local minor = 0
-        for _, wish in ipairs(d.contested) do
-            if wish.rank <= 2 then
-                local who = {}
-                for j, p in ipairs(wish.players) do who[j] = p.name end
-                lines[#lines + 1] = "   |cffff4040" .. L["Several want:"] .. "|r " .. itemText(wish.id, wish.rank) .. " |cffff4040(" .. table.concat(who, ", ") .. ")|r"
+                itemRow(rows, item, 12)
             else
                 minor = minor + 1
             end
         end
-        if minor > 0 then lines[#lines + 1] = "   |cffff9900" .. L["%d more shared wishes of lower rank"]:format(minor) .. "|r" end
-        if #d.others > 0 then
-            local names = {}
-            for j, p in ipairs(d.others) do names[j] = playerName(p) end
-            lines[#lines + 1] = "   |cff808080" .. L["Also need something here:"] .. "|r " .. table.concat(names, ", ")
-        end
-        lines[#lines + 1] = ""
+        if minor > 0 then add(rows, { kind = "note", left = "|cffff9900" .. L["%d more shared wishes of lower rank"]:format(minor) .. "|r", indent = 4 }) end
     end
-    return lines
+    for i = 1, math.min(8, #group.dungeons) do
+        local d = group.dungeons[i]
+        if section(rows, d, "g" .. index .. d.name, false, 4) then bossRows(rows, d, 26) end
+    end
+    add(rows, { kind = "space", height = 10 })
 end
 
-local function firstName(name)
-    return name and name:match("^(%S+)") or name
+local function planRows(plan)
+    local rows = {}
+    if plan.players < 2 then
+        hint(rows, L["Join the guild pool or invite players by whisper. Only players who join share their open items."])
+        return rows
+    end
+    for i, group in ipairs(plan.groups) do groupRows(rows, i, group) end
+    if #plan.bench > 0 then
+        add(rows, { kind = "title", left = L["Without a group"], font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
+        lineup(rows, plan.bench)
+    end
+    if #rows == 0 then hint(rows, L["Nobody in the pool needs a dungeon drop."]) end
+    return rows
+end
+
+local function sharedMembers(players, group)
+    local me = players[1]
+    local byName, found, unknown = {}, {}, {}
+    for _, p in ipairs(players) do byName[p.name] = p end
+    for _, m in ipairs(group.members) do
+        local p = byName[m.name] or (firstName(m.name) == me.name and me) or nil
+        if p then found[#found + 1] = p else unknown[#unknown + 1] = m.name end
+    end
+    return found, unknown
+end
+
+local function sharedRows(players, shared)
+    local rows = {}
+    add(rows, { kind = "note", left = "|cff808080" .. L["Plan from %s"]:format(shared.from) .. "|r", indent = 2 })
+    for i, group in ipairs(shared.groups) do
+        local found, unknown = sharedMembers(players, group)
+        local plan = G.Plan.Group(found)
+        local conflicts = {}
+        for _, d in ipairs(plan.dungeons) do
+            for _, boss in ipairs(d.bosses) do
+                for _, item in ipairs(boss.items) do
+                    if #item.players > 1 then conflicts[#conflicts + 1] = item end
+                end
+            end
+        end
+        table.sort(conflicts, function(a, b)
+            if a.rank ~= b.rank then return a.rank < b.rank end
+            return a.id < b.id
+        end)
+        groupRows(rows, i, { members = plan.members, dungeons = plan.dungeons, conflicts = conflicts, unknown = unknown })
+    end
+    return rows
+end
+
+local function dungeonRows(plan)
+    local rows = {}
+    if plan.players < 2 then
+        hint(rows, L["Join the guild pool or invite players by whisper. Only players who join share their open items."])
+        return rows
+    end
+    if #plan.dungeons == 0 then
+        hint(rows, L["No dungeon is needed by more than one player."])
+        return rows
+    end
+    hint(rows, "|cff808080" .. L["Best run per dungeon with everyone in the pool. Shared loot wishes are shown here, not avoided."] .. "|r")
+    for i = 1, math.min(15, #plan.dungeons) do
+        local d = plan.dungeons[i]
+        if section(rows, d, "d" .. d.name, i == 1) then
+            lineup(rows, d.lineup, 24)
+            local notes = {}
+            if d.missing.TANK then notes[#notes + 1] = L["Any tank"] end
+            if d.missing.HEAL then notes[#notes + 1] = L["Any healer"] end
+            if d.missing.DPS > 0 then notes[#notes + 1] = L["%d free damage spots"]:format(d.missing.DPS) end
+            if #notes > 0 then add(rows, { kind = "note", left = "|cff808080" .. table.concat(notes, ", ") .. "|r", indent = 24 }) end
+            bossRows(rows, d, 24)
+            if #d.others > 0 then
+                local names = {}
+                for j, p in ipairs(d.others) do names[j] = playerName(p) end
+                add(rows, { kind = "note", left = "|cff808080" .. L["Also need something here:"] .. "|r " .. table.concat(names, ", "), wrap = true, indent = 24 })
+            end
+            add(rows, { kind = "space", height = 8 })
+        end
+    end
+    return rows
 end
 
 local function partyMembers(players)
@@ -251,20 +354,11 @@ local function partyMembers(players)
 end
 
 local function plannedMembers(players, shared)
-    local me = players[1]
     if shared then
         for _, group in ipairs(shared.groups) do
-            local mine, names = false, {}
-            for _, m in ipairs(group.members) do
-                names[m.name] = true
-                if m.name == me.name or firstName(m.name) == me.name then mine = true end
-            end
-            if mine then
-                local found = { me }
-                for i = 2, #players do
-                    if names[players[i].name] then found[#found + 1] = players[i] end
-                end
-                return found
+            local found = sharedMembers(players, group)
+            for _, p in ipairs(found) do
+                if p.me then return found end
             end
         end
     end
@@ -282,11 +376,11 @@ local function plannedMembers(players, shared)
     end
 end
 
-local function groupLines(players, shared)
-    local lines = {}
+local function myRows(players, shared)
+    local rows = {}
     if #players < 2 then
-        lines[1] = L["Join the guild pool or invite players by whisper. Only players who join share their open items."]
-        return lines
+        hint(rows, L["Join the guild pool or invite players by whisper. Only players who join share their open items."])
+        return rows
     end
     local members = partyMembers(players)
     local source = L["Your current party"]
@@ -295,48 +389,198 @@ local function groupLines(players, shared)
         source = shared and L["Plan from %s"]:format(shared.from) or L["Your own plan"]
     end
     if not members or #members < 2 then
-        lines[1] = L["You are not in a group yet."]
-        return lines
+        hint(rows, L["You are not in a group yet."])
+        return rows
     end
     local plan = G.Plan.Group(members)
-    local names = {}
-    for i, p in ipairs(plan.members) do names[i] = (ROLE_ICON[p.role] or "?") .. " " .. playerName(p) end
-    lines[1] = "|cffffd200" .. L["My group"] .. "|r  |cff808080" .. source .. "|r"
-    lines[2] = table.concat(names, "  ")
-    lines[3] = ""
+    add(rows, { kind = "title", left = L["My group"], right = "|cff808080" .. source .. "|r", rightWidth = 220, font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
+    lineup(rows, plan.members)
     if #plan.dungeons == 0 then
-        lines[4] = L["Nobody in the pool needs a dungeon drop."]
-        return lines
+        hint(rows, L["Nobody in the pool needs a dungeon drop."])
+        return rows
     end
-    for _, d in ipairs(plan.dungeons) do
-        lines[#lines + 1] = "|cffffd200" .. (HB.L and HB.L[d.name] or d.name) .. "|r  |cff808080" .. L["%d players"]:format(d.players) .. ", " .. L["%d items"]:format(d.items) .. "|r"
-        for _, boss in ipairs(d.bosses) do
-            lines[#lines + 1] = "   |cffffffff" .. (HB.L and HB.L[boss.name] or boss.name) .. "|r"
-            for _, item in ipairs(boss.items) do
-                local who = {}
-                for j, w in ipairs(item.players) do who[j] = classColor(w.player) .. w.player.name .. "|r" end
-                local mark = #item.players > 1 and "  |cffff4040" .. L["%d want it"]:format(#item.players) .. "|r" or ""
-                lines[#lines + 1] = "      " .. itemText(item.id, item.rank) .. "  " .. table.concat(who, ", ") .. mark
-            end
+    for i, d in ipairs(plan.dungeons) do
+        if section(rows, d, "m" .. d.name, i <= 3) then
+            bossRows(rows, d, 22)
+            add(rows, { kind = "space", height = 8 })
         end
-        lines[#lines + 1] = ""
     end
-    return lines
+    return rows
 end
 
-local VIEW_NEXT = { groups = "dungeons", dungeons = "group", group = "groups" }
-local VIEW_LABEL = { groups = "Groups", dungeons = "Dungeons", group = "My group" }
-
-local function sharedLines(shared)
-    local lines = { "|cffffd200" .. L["Plan from %s"]:format(shared.from) .. "|r", "" }
-    for i, group in ipairs(shared.groups) do
-        local names = {}
-        for j, p in ipairs(group.members) do names[j] = (ROLE_ICON[p.role] or "?") .. " " .. p.name end
-        lines[#lines + 1] = "|cffffd200" .. L["Group %d"]:format(i) .. "|r   " .. table.concat(names, "  ")
-        for _, d in ipairs(group.dungeons) do
-            lines[#lines + 1] = "   " .. (HB.L and HB.L[d.name] or d.name) .. "  |cff808080" .. L["%d players"]:format(d.players) .. "|r"
+local function teamRows()
+    local rows = {}
+    local list = filtered(G:TeamList())
+    local online, playing = 0, {}
+    for _, p in ipairs(list) do
+        if p.live then online = online + 1 end
+        if p.plays then playing[#playing + 1] = p end
+    end
+    add(rows, { kind = "title", left = L["Team"], right = L["%d members, %d online"]:format(#list, online), rightWidth = 220, font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
+    if #list < 2 then
+        hint(rows, L["Your team is empty. Get players into your pool, then add them to the team. A team stays after a relog, and you keep seeing what everyone needs."])
+    end
+    for _, p in ipairs(list) do
+        local state = p.live and "|cff40ff40" .. L["online"] .. "|r" or "|cff808080" .. L["offline"] .. "|r"
+        add(rows, {
+            kind = "member", member = not p.me and p.key or nil, indent = 4,
+            icon = p.plays and READY or (p.live and NOT_READY or WAITING),
+            left = roleIcon(p.role) .. " " .. playerName(p) .. "  |cff808080" .. (HB.L and HB.L[p.spec] or p.spec) .. "|r",
+            right = L["%d wishes"]:format(#p.items) .. "   " .. state, rightWidth = 170,
+        })
+    end
+    add(rows, { kind = "space", height = 6 })
+    local poolSize = 0
+    for _, p in ipairs(G:Players()) do
+        if not p.me and not G:InTeam(p.key) then poolSize = poolSize + 1 end
+    end
+    if poolSize > 0 then add(rows, { kind = "action", action = "add", icon = PLUS, indent = 4, left = "|cffffd200" .. L["Add the %d players from the pool to the team"]:format(poolSize) .. "|r" }) end
+    if #list > 1 then
+        add(rows, { kind = "action", action = "ping", icon = WAITING, indent = 4, left = "|cffffd200" .. L["Check who is online"] .. "|r" })
+        add(rows, { kind = "action", action = "leave", icon = NOT_READY, indent = 4, left = "|cffffd200" .. L["Leave team"] .. "|r" })
+        add(rows, { kind = "space", height = 10 })
+    end
+    if #playing < 2 then
+        if #list > 1 then hint(rows, L["Nobody else from the team plays right now. Click a member to plan with them anyway."]) end
+        return rows
+    end
+    if #playing > 5 then
+        local plan = G.Plan.Build(playing)
+        for i, group in ipairs(plan.groups) do groupRows(rows, "t" .. i, group, L["Group %d"]:format(i)) end
+        return rows
+    end
+    local plan = G.Plan.Group(playing)
+    add(rows, { kind = "title", left = L["Plays today"], right = L["%d players"]:format(#playing), rightWidth = 120, font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
+    lineup(rows, plan.members)
+    if #plan.dungeons == 0 then
+        hint(rows, L["Nobody in the pool needs a dungeon drop."])
+        return rows
+    end
+    for i, d in ipairs(plan.dungeons) do
+        if section(rows, d, "t" .. d.name, i <= 3) then
+            bossRows(rows, d, 22)
+            add(rows, { kind = "space", height = 8 })
         end
-        lines[#lines + 1] = ""
+    end
+    return rows
+end
+
+local function rowEnter(self)
+    local m = self.model
+    if not m then return end
+    if m.member then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L["Click: plays today or sits out. Right click: remove from the team."], 1, 1, 1, 1, true)
+        GameTooltip:Show()
+        return
+    end
+    if not m.item then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetItemByID(m.item)
+    GameTooltip:Show()
+end
+
+local function rowLeave()
+    GameTooltip:Hide()
+end
+
+local function rowClick(self, mouse)
+    local m = self.model
+    if not m then return end
+    if m.member then
+        if mouse == "RightButton" then G:TeamRemove(m.member) else G:TeamToggle(m.member) end
+    elseif m.action == "add" then
+        G:TeamAddPool()
+    elseif m.action == "ping" then
+        G:TeamPing(true)
+    elseif m.action == "leave" then
+        G:TeamLeave()
+    elseif m.key then
+        open[m.key] = not m.shown
+        Window:Refresh()
+    elseif m.item and HandleModifiedItemClick then
+        local _, link = GetItemInfo(m.item)
+        link = HB.Plain(link)
+        if link then HandleModifiedItemClick(link) end
+    end
+end
+
+local function newRow(parent)
+    local r = CreateFrame("Button", nil, parent)
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(16, 16)
+    r.left = r:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    r.left:SetJustifyH("LEFT")
+    r.left:SetJustifyV("TOP")
+    r.left:SetSpacing(3)
+    r.right = r:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    r.right:SetPoint("RIGHT", -6, 0)
+    r.right:SetJustifyH("RIGHT")
+    r.right:SetWordWrap(false)
+    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r:SetScript("OnEnter", rowEnter)
+    r:SetScript("OnLeave", rowLeave)
+    r:SetScript("OnClick", rowClick)
+    return r
+end
+
+local function render(content, rows)
+    local y = 0
+    for i, m in ipairs(rows) do
+        local r = rowPool[i]
+        if not r then
+            r = newRow(content)
+            rowPool[i] = r
+        end
+        local x = 4 + (m.indent or 0)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 0, -y)
+        r:SetWidth(PANE)
+        r.icon:ClearAllPoints()
+        if m.icon then
+            r.icon:SetTexture(m.icon)
+            if m.crop then r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) else r.icon:SetTexCoord(0, 1, 0, 1) end
+            r.icon:SetPoint("LEFT", x, 0)
+            r.icon:Show()
+            x = x + 21
+        else
+            r.icon:Hide()
+        end
+        local rightWidth = m.right and (m.rightWidth or 200) or 0
+        r.right:SetWidth(math.max(1, rightWidth))
+        r.right:SetText(m.right or "")
+        r.left:SetFontObject(m.font or "GameFontHighlight")
+        r.left:ClearAllPoints()
+        if m.wrap then r.left:SetPoint("TOPLEFT", x, -4) else r.left:SetPoint("LEFT", x, 0) end
+        r.left:SetWidth(PANE - x - rightWidth - 12)
+        r.left:SetWordWrap(m.wrap and true or false)
+        r.left:SetText(m.left or "")
+        local h = m.height or ROW
+        if m.wrap then h = math.max(ROW, (r.left:GetStringHeight() or 12) + 8) end
+        r:SetHeight(h)
+        if m.bg then
+            r.bg:SetColorTexture(m.bg[1], m.bg[2], m.bg[3], m.bg[4])
+            r.bg:Show()
+        else
+            r.bg:Hide()
+        end
+        r.model = m
+        r:EnableMouse(m.key ~= nil or m.item ~= nil or m.member ~= nil or m.action ~= nil)
+        r:Show()
+        y = y + h
+    end
+    for i = #rows + 1, #rowPool do rowPool[i]:Hide() end
+    content:SetHeight(math.max(10, y))
+    Window.model = rows
+end
+
+local function poolLines(players)
+    local lines = { "|cffffd200" .. L["Pool"] .. "|r  " .. L["%d players"]:format(#players), "" }
+    for _, p in ipairs(players) do
+        lines[#lines + 1] = roleIcon(p.role) .. " " .. playerName(p)
+        lines[#lines + 1] = "     |cff808080" .. (HB.L and HB.L[p.spec] or p.spec) .. ", " .. L["%d wishes"]:format(#p.items) .. "|r"
     end
     return lines
 end
@@ -388,13 +632,8 @@ local function build()
     frame.guild:SetPoint("TOPLEFT", frame, "TOPLEFT", 66, -29)
     frame.role = button(frame, roleLabel(), function() G:SetRole(nextRole()) end)
     frame.role:SetPoint("LEFT", frame.guild, "RIGHT", 6, 0)
-    frame.share = button(frame, L["Share plan"], function() G:Share() end)
+    frame.share = button(frame, L["Share plan"], function() G:Share(filtered(G:Players())) end)
     frame.share:SetPoint("LEFT", frame.role, "RIGHT", 6, 0)
-    frame.view = button(frame, L["Dungeons"], function()
-        view = VIEW_NEXT[view or "groups"]
-        Window:Refresh()
-    end)
-    frame.view:SetPoint("LEFT", frame.share, "RIGHT", 6, 0)
     frame.leave = button(frame, L["Leave all"], function() G:LeaveAll() end)
     frame.leave:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -29)
     frame.mine = button(frame, L["Show my plan"], function()
@@ -407,12 +646,35 @@ local function build()
     left:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -60)
     left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 8, 36)
     left:SetWidth(LEFT)
-    frame.pool = scrollText(left, LEFT - 40)
+    frame.pool = scrollText(left, LEFT - 38)
+
+    frame.views = {}
+    local previous
+    for _, id in ipairs(VIEWS) do
+        local b = button(frame, L[VIEW_LABEL[id]], function()
+            view = id
+            Window:Refresh()
+        end)
+        if previous then b:SetPoint("LEFT", previous, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 0) end
+        frame.views[id] = b
+        previous = b
+    end
+
+    frame.bisOnly = button(frame, L["Only BiS"], function()
+        G.db.bisOnly = true
+        Window:Refresh()
+    end)
+    frame.bisOnly:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -60)
+    frame.allItems = button(frame, L["All upgrades"], function()
+        G.db.bisOnly = nil
+        Window:Refresh()
+    end)
+    frame.allItems:SetPoint("RIGHT", frame.bisOnly, "LEFT", -4, 0)
 
     local right = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, 0)
+    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, -26)
     right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -8, 8)
-    frame.plan = scrollText(right, WIDTH - LEFT - 64)
+    frame.plan = scrollArea(right, PANE)
 
     local edit = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
     edit:SetSize(LEFT - 86, 20)
@@ -441,8 +703,13 @@ local function build()
 
     frame:SetScript("OnShow", function() Window:Refresh() end)
     frame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    frame:SetScript("OnEvent", function()
-        if not Window.waiting or Window.pending or not frame:IsVisible() then return end
+    frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+    frame:RegisterEvent("FRIENDLIST_UPDATE")
+    frame:SetScript("OnEvent", function(_, event)
+        if Window.pending or not frame:IsVisible() then return end
+        if event == "GET_ITEM_INFO_RECEIVED" and not Window.waiting then return end
+        if event == "GROUP_ROSTER_UPDATE" and view ~= "group" then return end
+        if event == "FRIENDLIST_UPDATE" and view ~= "team" then return end
         Window.pending = true
         C_Timer.After(0.5, function()
             Window.pending = false
@@ -454,24 +721,27 @@ end
 function Window:Refresh()
     if not frame or not frame:IsVisible() then return end
     Window.waiting = false
-    local players = G:Players()
+    local players = filtered(G:Players())
     setText(frame.pool, poolLines(players))
-    local shared = G.shared
-    local dungeons = view == "dungeons" or view == "group"
-    if view == "group" then
-        setText(frame.plan, groupLines(players, showShared ~= false and shared or nil))
-    elseif dungeons then
-        setText(frame.plan, dungeonLines(G.Plan.Dungeons(players)))
-    elseif shared and showShared ~= false then
-        setText(frame.plan, sharedLines(shared))
+    local shared = showShared ~= false and G.shared or nil
+    local current = view or "groups"
+    if current == "team" then
+        render(frame.plan, teamRows())
+    elseif current == "group" then
+        render(frame.plan, myRows(players, shared))
+    elseif current == "dungeons" then
+        render(frame.plan, dungeonRows(G.Plan.Dungeons(players)))
+    elseif shared then
+        render(frame.plan, sharedRows(players, shared))
     else
-        setText(frame.plan, planLines(G.Plan.Build(players)))
+        render(frame.plan, planRows(G.Plan.Build(players)))
     end
-    frame.mine:SetShown(not dungeons and shared ~= nil and showShared ~= false)
+    frame.mine:SetShown(current == "groups" and shared ~= nil)
     frame.share:SetShown(#players > 1)
-    fit(frame.view, L[VIEW_LABEL[VIEW_NEXT[view or "groups"]]])
-    frame.view:ClearAllPoints()
-    frame.view:SetPoint("LEFT", frame.share:IsShown() and frame.share or frame.role, "RIGHT", 6, 0)
+    for id, b in pairs(frame.views) do b:SetEnabled(id ~= current) end
+    local bisOnly = G.db and G.db.bisOnly and true or false
+    frame.bisOnly:SetEnabled(not bisOnly)
+    frame.allItems:SetEnabled(bisOnly)
     frame.leave:SetShown(G:Active())
     fit(frame.guild, G.guild and L["Leave guild pool"] or L["Join guild pool"])
     frame.guild:SetEnabled(G.guild or (IsInGuild and IsInGuild()) and true or false)

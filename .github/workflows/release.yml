@@ -139,6 +139,7 @@ jobs:
           GAME_VERSIONS: ${{ steps.gameversion.outputs.ids }}
           ZIP: ${{ steps.package.outputs.zip }}
           RELEASE_TYPE: ${{ inputs.release_type || 'release' }}
+          REQUIRES: ${{ vars.CF_REQUIRES }}
         run: |
           CHANGELOG=$(git log --format='%s' "$(git describe --tags --abbrev=0 2>/dev/null || git rev-list --max-parents=0 HEAD)..HEAD~1" | sed 's/^/- /')
           METADATA=$(jq -cn \
@@ -146,7 +147,8 @@ jobs:
             --arg v "$VERSION" \
             --arg rt "$RELEASE_TYPE" \
             --argjson gv "$GAME_VERSIONS" \
-            '{changelog: $cl, changelogType: "markdown", displayName: ("Only BiS Groups " + $v), gameVersions: $gv, releaseType: $rt}')
+            --arg req "$REQUIRES" \
+            '{changelog: $cl, changelogType: "markdown", displayName: ("Only BiS Groups " + $v), gameVersions: $gv, releaseType: $rt} + (if $req == "" then {} else {relations: {projects: [$req | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "") | {slug: ., type: "requiredDependency"}]}} end)')
 
           for attempt in 1 2 3 4; do
             STATUS=$(curl -s -o response.json -w '%{http_code}' -X POST \

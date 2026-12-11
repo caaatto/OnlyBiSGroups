@@ -15,6 +15,8 @@ Needs the Only BiS addon.
 - **Plan per group**: the dungeons worth running, sorted by how many members need something there, and the items two members both still want.
 - **Dungeons view**: the best run for every dungeon with everyone in the pool, even when some want the same item. It shows who gains the most, which items several players want and who else needs something there.
 - **My group**: one shared plan for your five, laid out like the Plan view of Only BiS: every dungeon, every boss, every item and who wants it. It follows your real party once you are grouped, otherwise the group from the plan.
+- **Team**: a fixed roster of up to ten players that stays after a relog. You keep everyone's last known wishes, see who is online, and click members in or out to plan for whoever plays today. Joining a team is asked once; after that team members share their open items with each other whenever they are online, until they leave the team.
+- **Filter**: switch between all upgrades and only BiS. With only BiS, groups, dungeons and conflicts count nothing but the best item per slot.
 - **Role**: taken from your Only BiS list, or set by hand with the role button.
 - **Share plan**: sends your plan to everyone in the pool, so all look at the same groups.
 
