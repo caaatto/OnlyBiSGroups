@@ -12,10 +12,10 @@ local STALE = 900
 local RESUME = 600
 local RESEND = 300
 local MAX_ITEMS = 60
-local MAX_TEAM = 9
+local MAX_TEAM = 19
 local ME = "*"
 
-local pool, parts, peers, invited, asked, owed = {}, {}, {}, {}, {}, {}
+local pool, parts, peers, invited, asked, owed, offered = {}, {}, {}, {}, {}, {}, {}
 G.pool = pool
 G.peers = peers
 
@@ -382,21 +382,26 @@ function G:TeamList()
 end
 
 local function roster(skip)
-    local names, size = {}, 0
+    local chunks, names, size = {}, {}, 0
     for key, p in pairs(G:Team().members) do
-        if key ~= skip and size + #p.name + 1 < 200 then
+        if key ~= skip then
+            if size + #p.name + 1 > 200 then
+                chunks[#chunks + 1] = table.concat(names, ",")
+                names, size = {}, 0
+            end
             names[#names + 1] = p.name
             size = size + #p.name + 1
         end
     end
-    return table.concat(names, ",")
+    chunks[#chunks + 1] = table.concat(names, ",")
+    return chunks
 end
 
 function G:TeamAnnounce()
     for key, p in pairs(self:Team().members) do
         if self:Live(key) then
             owed[key] = true
-            send("T;" .. token .. ";" .. roster(key), "WHISPER", p.name)
+            for _, names in ipairs(roster(key)) do send("T;" .. token .. ";" .. names, "WHISPER", p.name) end
         end
     end
 end
@@ -524,9 +529,15 @@ function handlers.T(key, sender, channel, names)
         return
     end
     local now = time()
+    local offer = offered[key]
+    if not offer or now - offer.at > 120 then
+        offer = { sender = sender, names = "", at = now }
+        offered[key] = offer
+    end
+    if #offer.names < 1000 then offer.names = offer.names .. "," .. (names or "") end
     if asked[key] and now - asked[key] < 60 then return end
     asked[key] = now
-    StaticPopup_Show("ONLYBIS_GROUPS_TEAM", sender, nil, { sender = sender, names = names })
+    StaticPopup_Show("ONLYBIS_GROUPS_TEAM", sender, nil, offer)
 end
 
 function handlers.X(key, sender, channel)
