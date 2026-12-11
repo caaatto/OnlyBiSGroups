@@ -13,12 +13,14 @@ Braucht das Addon Only BiS.
 - **Einladung per Flüstern**: Lade einen Spieler mit Namen ein. Er bekommt eine Abfrage und teilt erst, wenn er zustimmt.
 - **Gruppen**: ein Tank, ein Heiler, drei Schadensklassen pro Gruppe. Spieler, die dasselbe Teil wollen, kommen möglichst in verschiedene Gruppen, Spieler mit denselben Dungeons zusammen.
 - **Plan pro Gruppe**: die lohnenden Dungeons, sortiert danach, wie viele Mitglieder dort etwas brauchen, und die Teile, die zwei Mitglieder beide noch wollen.
+- **Dungeon-Ansicht**: der beste Lauf für jeden Dungeon mit allen im Pool, auch wenn mehrere dasselbe Teil wollen. Sie zeigt, wer am meisten davon hat, welche Teile mehrere wollen und wer dort sonst noch etwas braucht.
+- **Meine Gruppe**: ein gemeinsamer Plan für eure fünf, aufgebaut wie die Plan-Ansicht von Only BiS: jeder Dungeon, jeder Boss, jedes Teil und wer es will. Sie folgt deiner echten Gruppe, sobald ihr gruppiert seid, sonst der Gruppe aus dem Plan.
 - **Rolle**: kommt aus deiner Only BiS Liste oder wird mit dem Rollenknopf von Hand gesetzt.
 - **Plan teilen**: schickt deinen Plan an alle im Pool, damit alle dieselben Gruppen sehen.
 
 ## Befehle
 
-`/bisgroups` öffnet das Fenster. Es steht auch im Addon-Fach.
+`/bisgroups` öffnet das Fenster. Es steht auch im Addon-Fach, und das Only BiS Fenster bekommt am rechten Rand einen Reiter, der zu den Gruppen und zurück wechselt.
 
 ## Lizenz
 

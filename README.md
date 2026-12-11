@@ -13,12 +13,14 @@ Needs the Only BiS addon.
 - **Whisper invite**: invite a player by name. They get a question and share only after they say yes.
 - **Groups**: one tank, one healer, three damage dealers per group. Players who want the same item are put into different groups where possible, players who need the same dungeons end up together.
 - **Plan per group**: the dungeons worth running, sorted by how many members need something there, and the items two members both still want.
+- **Dungeons view**: the best run for every dungeon with everyone in the pool, even when some want the same item. It shows who gains the most, which items several players want and who else needs something there.
+- **My group**: one shared plan for your five, laid out like the Plan view of Only BiS: every dungeon, every boss, every item and who wants it. It follows your real party once you are grouped, otherwise the group from the plan.
 - **Role**: taken from your Only BiS list, or set by hand with the role button.
 - **Share plan**: sends your plan to everyone in the pool, so all look at the same groups.
 
 ## Commands
 
-`/bisgroups` opens the window. It is also in the addon compartment.
+`/bisgroups` opens the window. It is also in the addon compartment, and the Only BiS window gets a tab on its right edge that switches to the groups and back.
 
 ## License
 

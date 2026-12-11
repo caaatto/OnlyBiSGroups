@@ -10,7 +10,47 @@ G.Window = Window
 local WIDTH, HEIGHT, LEFT = 780, 520, 230
 local ROLE_ICON = { TANK = "|cff6699ffT|r", HEAL = "|cff66ff66H|r", DPS = "|cffff6666D|r" }
 local RANK_COLOR = { "|cffff8000", "|cffa335ee", "|cff0070dd", "|cff9d9d9d" }
-local frame, showShared
+local frame, showShared, view
+
+local ICON = "Interface\\Icons\\INV_Misc_GroupLooking"
+local LIST_ICON = "Interface\\Icons\\INV_10_Specialization_ProfessionBook_Tailoring_Color2"
+local TAB_TOP, TAB_STEP = 28, 46
+
+local function sideTab(parent, index, icon, text, checked, onClick)
+    local ok, b = pcall(CreateFrame, "Button", nil, parent, "LargeSideTabButtonTemplate")
+    if not ok or not b then
+        b = CreateFrame("Button", nil, parent)
+        b:SetSize(40, 40)
+        b.Icon = b:CreateTexture(nil, "ARTWORK")
+        b.Icon:SetAllPoints()
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(text)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    b:SetPoint("TOPLEFT", parent, "TOPRIGHT", 0, -TAB_TOP - (index - 1) * TAB_STEP)
+    b.tooltipText = text
+    if b.SetFillToInterior then b:SetFillToInterior(true, 50) end
+    if b.Icon then
+        b.Icon:SetTexture(icon)
+        b.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    if b.SetChecked then b:SetChecked(checked) end
+    b:SetScript("OnClick", function(self)
+        if self.SetChecked then self:SetChecked(checked) end
+        if onClick then onClick() end
+    end)
+    return b
+end
+
+local function moveTo(target, source)
+    local left, top = source:GetLeft(), source:GetTop()
+    if not left or not top then return end
+    target:ClearAllPoints()
+    target:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+end
 
 local function button(parent, label, onClick)
     local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
@@ -146,6 +186,147 @@ local function planLines(plan)
     return lines
 end
 
+local function dungeonLines(plan)
+    local lines = {}
+    if plan.players < 2 then
+        lines[1] = L["Join the guild pool or invite players by whisper. Only players who join share their open items."]
+        return lines
+    end
+    if #plan.dungeons == 0 then
+        lines[1] = L["No dungeon is needed by more than one player."]
+        return lines
+    end
+    lines[1] = "|cff808080" .. L["Best run per dungeon with everyone in the pool. Shared loot wishes are shown here, not avoided."] .. "|r"
+    lines[2] = ""
+    for i = 1, math.min(15, #plan.dungeons) do
+        local d = plan.dungeons[i]
+        lines[#lines + 1] = "|cffffd200" .. (HB.L and HB.L[d.name] or d.name) .. "|r  |cff808080" .. L["%d players"]:format(d.players) .. ", " .. L["%d items"]:format(d.items) .. "|r"
+        for _, row in ipairs(d.rows) do
+            local items = {}
+            for k = 1, math.min(5, #row.items) do items[k] = itemText(row.items[k].id, row.items[k].rank) end
+            if #row.items > 5 then items[#items + 1] = "+" .. (#row.items - 5) end
+            lines[#lines + 1] = "   " .. (ROLE_ICON[row.player.role] or "?") .. " " .. playerName(row.player) .. ": " .. table.concat(items, " ")
+        end
+        local notes = {}
+        if d.missing.TANK then notes[#notes + 1] = L["Any tank"] end
+        if d.missing.HEAL then notes[#notes + 1] = L["Any healer"] end
+        if d.missing.DPS > 0 then notes[#notes + 1] = L["%d free damage spots"]:format(d.missing.DPS) end
+        if #notes > 0 then lines[#lines + 1] = "   |cff808080" .. table.concat(notes, ", ") .. "|r" end
+        local minor = 0
+        for _, wish in ipairs(d.contested) do
+            if wish.rank <= 2 then
+                local who = {}
+                for j, p in ipairs(wish.players) do who[j] = p.name end
+                lines[#lines + 1] = "   |cffff4040" .. L["Several want:"] .. "|r " .. itemText(wish.id, wish.rank) .. " |cffff4040(" .. table.concat(who, ", ") .. ")|r"
+            else
+                minor = minor + 1
+            end
+        end
+        if minor > 0 then lines[#lines + 1] = "   |cffff9900" .. L["%d more shared wishes of lower rank"]:format(minor) .. "|r" end
+        if #d.others > 0 then
+            local names = {}
+            for j, p in ipairs(d.others) do names[j] = playerName(p) end
+            lines[#lines + 1] = "   |cff808080" .. L["Also need something here:"] .. "|r " .. table.concat(names, ", ")
+        end
+        lines[#lines + 1] = ""
+    end
+    return lines
+end
+
+local function firstName(name)
+    return name and name:match("^(%S+)") or name
+end
+
+local function partyMembers(players)
+    if not (IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid()) then return end
+    local names, found = {}, { players[1] }
+    for i = 1, 4 do
+        local name = HB.Plain(UnitName("party" .. i))
+        if name then names[firstName(name)] = true end
+    end
+    for i = 2, #players do
+        if names[firstName(players[i].name)] then found[#found + 1] = players[i] end
+    end
+    if #found > 1 then return found end
+end
+
+local function plannedMembers(players, shared)
+    local me = players[1]
+    if shared then
+        for _, group in ipairs(shared.groups) do
+            local mine, names = false, {}
+            for _, m in ipairs(group.members) do
+                names[m.name] = true
+                if m.name == me.name or firstName(m.name) == me.name then mine = true end
+            end
+            if mine then
+                local found = { me }
+                for i = 2, #players do
+                    if names[players[i].name] then found[#found + 1] = players[i] end
+                end
+                return found
+            end
+        end
+    end
+    for _, group in ipairs(G.Plan.Build(players).groups) do
+        for _, p in ipairs(group.members) do
+            if p.me then
+                local keys, found = {}, {}
+                for _, m in ipairs(group.members) do keys[m.key] = true end
+                for _, q in ipairs(players) do
+                    if keys[q.key] then found[#found + 1] = q end
+                end
+                return found
+            end
+        end
+    end
+end
+
+local function groupLines(players, shared)
+    local lines = {}
+    if #players < 2 then
+        lines[1] = L["Join the guild pool or invite players by whisper. Only players who join share their open items."]
+        return lines
+    end
+    local members = partyMembers(players)
+    local source = L["Your current party"]
+    if not members then
+        members = plannedMembers(players, shared)
+        source = shared and L["Plan from %s"]:format(shared.from) or L["Your own plan"]
+    end
+    if not members or #members < 2 then
+        lines[1] = L["You are not in a group yet."]
+        return lines
+    end
+    local plan = G.Plan.Group(members)
+    local names = {}
+    for i, p in ipairs(plan.members) do names[i] = (ROLE_ICON[p.role] or "?") .. " " .. playerName(p) end
+    lines[1] = "|cffffd200" .. L["My group"] .. "|r  |cff808080" .. source .. "|r"
+    lines[2] = table.concat(names, "  ")
+    lines[3] = ""
+    if #plan.dungeons == 0 then
+        lines[4] = L["Nobody in the pool needs a dungeon drop."]
+        return lines
+    end
+    for _, d in ipairs(plan.dungeons) do
+        lines[#lines + 1] = "|cffffd200" .. (HB.L and HB.L[d.name] or d.name) .. "|r  |cff808080" .. L["%d players"]:format(d.players) .. ", " .. L["%d items"]:format(d.items) .. "|r"
+        for _, boss in ipairs(d.bosses) do
+            lines[#lines + 1] = "   |cffffffff" .. (HB.L and HB.L[boss.name] or boss.name) .. "|r"
+            for _, item in ipairs(boss.items) do
+                local who = {}
+                for j, w in ipairs(item.players) do who[j] = classColor(w.player) .. w.player.name .. "|r" end
+                local mark = #item.players > 1 and "  |cffff4040" .. L["%d want it"]:format(#item.players) .. "|r" or ""
+                lines[#lines + 1] = "      " .. itemText(item.id, item.rank) .. "  " .. table.concat(who, ", ") .. mark
+            end
+        end
+        lines[#lines + 1] = ""
+    end
+    return lines
+end
+
+local VIEW_NEXT = { groups = "dungeons", dungeons = "group", group = "groups" }
+local VIEW_LABEL = { groups = "Groups", dungeons = "Dungeons", group = "My group" }
+
 local function sharedLines(shared)
     local lines = { "|cffffd200" .. L["Plan from %s"]:format(shared.from) .. "|r", "" }
     for i, group in ipairs(shared.groups) do
@@ -191,7 +372,14 @@ local function build()
     if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(frame) end
     if frame.Inset then frame.Inset:Hide() end
     if frame.SetTitle then frame:SetTitle(L["Only BiS Groups"]) end
-    if frame.SetPortraitToAsset then frame:SetPortraitToAsset("Interface\\Icons\\INV_Misc_GroupLooking") end
+    if frame.SetPortraitToAsset then frame:SetPortraitToAsset(ICON) end
+    frame.listTab = sideTab(frame, 1, LIST_ICON, "Only BiS", false, function()
+        HB.Window:Show()
+        local list = HB.Window:Frame()
+        if list then moveTo(list, frame) end
+        frame:Hide()
+    end)
+    frame.groupsTab = sideTab(frame, 2, ICON, L["Only BiS Groups"], true)
     tinsert(UISpecialFrames, addonName .. "Frame")
 
     frame.guild = button(frame, L["Join guild pool"], function()
@@ -202,6 +390,11 @@ local function build()
     frame.role:SetPoint("LEFT", frame.guild, "RIGHT", 6, 0)
     frame.share = button(frame, L["Share plan"], function() G:Share() end)
     frame.share:SetPoint("LEFT", frame.role, "RIGHT", 6, 0)
+    frame.view = button(frame, L["Dungeons"], function()
+        view = VIEW_NEXT[view or "groups"]
+        Window:Refresh()
+    end)
+    frame.view:SetPoint("LEFT", frame.share, "RIGHT", 6, 0)
     frame.leave = button(frame, L["Leave all"], function() G:LeaveAll() end)
     frame.leave:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -29)
     frame.mine = button(frame, L["Show my plan"], function()
@@ -264,13 +457,21 @@ function Window:Refresh()
     local players = G:Players()
     setText(frame.pool, poolLines(players))
     local shared = G.shared
-    if shared and showShared ~= false then
+    local dungeons = view == "dungeons" or view == "group"
+    if view == "group" then
+        setText(frame.plan, groupLines(players, showShared ~= false and shared or nil))
+    elseif dungeons then
+        setText(frame.plan, dungeonLines(G.Plan.Dungeons(players)))
+    elseif shared and showShared ~= false then
         setText(frame.plan, sharedLines(shared))
     else
         setText(frame.plan, planLines(G.Plan.Build(players)))
     end
-    frame.mine:SetShown(shared ~= nil and showShared ~= false)
+    frame.mine:SetShown(not dungeons and shared ~= nil and showShared ~= false)
     frame.share:SetShown(#players > 1)
+    fit(frame.view, L[VIEW_LABEL[VIEW_NEXT[view or "groups"]]])
+    frame.view:ClearAllPoints()
+    frame.view:SetPoint("LEFT", frame.share:IsShown() and frame.share or frame.role, "RIGHT", 6, 0)
     frame.leave:SetShown(G:Active())
     fit(frame.guild, G.guild and L["Leave guild pool"] or L["Join guild pool"])
     frame.guild:SetEnabled(G.guild or (IsInGuild and IsInGuild()) and true or false)
@@ -298,10 +499,36 @@ function Window:Frame()
     return frame
 end
 
+function Window:Open(from)
+    if not frame then build() end
+    if from then
+        moveTo(frame, from)
+        from:Hide()
+    end
+    if frame:IsShown() then return end
+    showShared = nil
+    frame:Show()
+    G:Broadcast()
+    Window:Refresh()
+end
+
+local function attach()
+    local list = HB.Window:Frame()
+    if not list or list.groupsTab then return end
+    list.listTab = sideTab(list, 1, LIST_ICON, "Only BiS", true)
+    list.groupsTab = sideTab(list, 2, ICON, L["Only BiS Groups"], false, function() Window:Open(list) end)
+end
+
+local showList = HB.Window.Show
+function HB.Window:Show(...)
+    showList(self, ...)
+    attach()
+end
+
 if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon then
     AddonCompartmentFrame:RegisterAddon({
         text = L["Only BiS Groups"],
-        icon = "Interface\\Icons\\INV_Misc_GroupLooking",
+        icon = ICON,
         notCheckable = true,
         func = function() Window:Toggle() end,
     })

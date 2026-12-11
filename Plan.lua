@@ -157,6 +157,140 @@ local function describe(group)
     end
 end
 
+local function byRank(a, b)
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    return a.id < b.id
+end
+
+function Plan.Dungeons(players)
+    local list = prepare(players)
+    local byName, all = {}, {}
+    for _, p in ipairs(list) do
+        for id, w in pairs(p.want) do
+            local d = byName[w.dungeon]
+            if not d then
+                d = { name = w.dungeon, candidates = {}, seen = {} }
+                byName[w.dungeon] = d
+                all[#all + 1] = d
+            end
+            local row = d.seen[p]
+            if not row then
+                row = { player = p, items = {}, score = 0 }
+                d.seen[p] = row
+                d.candidates[#d.candidates + 1] = row
+            end
+            row.items[#row.items + 1] = { id = id, rank = w.rank, boss = w.boss }
+            row.score = row.score + (WEIGHT[w.rank] or 1)
+        end
+    end
+    local out = {}
+    for _, d in ipairs(all) do
+        table.sort(d.candidates, function(a, b)
+            if a.score ~= b.score then return a.score > b.score end
+            return a.player.index < b.player.index
+        end)
+        local used = { TANK = 0, HEAL = 0, DPS = 0 }
+        local wishes = {}
+        d.rows, d.others, d.items, d.score, d.contested = {}, {}, 0, 0, {}
+        for _, row in ipairs(d.candidates) do
+            local role = row.player.role
+            if used[role] < CAPACITY[role] then
+                used[role] = used[role] + 1
+                d.rows[#d.rows + 1] = row
+                d.items = d.items + #row.items
+                d.score = d.score + row.score
+                table.sort(row.items, byRank)
+                for _, it in ipairs(row.items) do
+                    local wish = wishes[it.id]
+                    if not wish then
+                        wish = { id = it.id, rank = it.rank, players = {} }
+                        wishes[it.id] = wish
+                    end
+                    wish.rank = math.min(wish.rank, it.rank)
+                    wish.players[#wish.players + 1] = row.player
+                end
+            else
+                d.others[#d.others + 1] = row.player
+            end
+        end
+        for _, wish in pairs(wishes) do
+            if #wish.players > 1 then d.contested[#d.contested + 1] = wish end
+        end
+        table.sort(d.contested, byRank)
+        table.sort(d.rows, function(a, b) return a.player.index < b.player.index end)
+        table.sort(d.others, function(a, b) return a.index < b.index end)
+        d.players = #d.candidates
+        d.missing = { TANK = used.TANK == 0, HEAL = used.HEAL == 0, DPS = CAPACITY.DPS - used.DPS }
+        d.candidates, d.seen = nil, nil
+        if d.players > 1 then out[#out + 1] = d end
+    end
+    table.sort(out, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        if a.players ~= b.players then return a.players > b.players end
+        return a.name < b.name
+    end)
+    return { dungeons = out, players = #list }
+end
+
+function Plan.Group(players)
+    local list = prepare(players)
+    local byName, dungeons = {}, {}
+    for _, p in ipairs(list) do
+        for id, w in pairs(p.want) do
+            local d = byName[w.dungeon]
+            if not d then
+                d = { name = w.dungeon, bosses = {}, byBoss = {}, seen = {}, players = 0, items = 0, score = 0 }
+                byName[w.dungeon] = d
+                dungeons[#dungeons + 1] = d
+            end
+            if not d.seen[p] then
+                d.seen[p] = true
+                d.players = d.players + 1
+            end
+            local boss = d.byBoss[w.boss]
+            if not boss then
+                boss = { name = w.boss, items = {}, byID = {}, score = 0 }
+                d.byBoss[w.boss] = boss
+                d.bosses[#d.bosses + 1] = boss
+            end
+            local item = boss.byID[id]
+            if not item then
+                item = { id = id, rank = w.rank, players = {} }
+                boss.byID[id] = item
+                boss.items[#boss.items + 1] = item
+                d.items = d.items + 1
+            end
+            item.rank = math.min(item.rank, w.rank)
+            item.players[#item.players + 1] = { player = p, rank = w.rank }
+            boss.score = boss.score + (WEIGHT[w.rank] or 1)
+            d.score = d.score + (WEIGHT[w.rank] or 1)
+        end
+    end
+    for _, d in ipairs(dungeons) do
+        for _, boss in ipairs(d.bosses) do
+            table.sort(boss.items, byRank)
+            for _, item in ipairs(boss.items) do
+                table.sort(item.players, function(a, b)
+                    if a.rank ~= b.rank then return a.rank < b.rank end
+                    return a.player.index < b.player.index
+                end)
+            end
+            boss.byID = nil
+        end
+        table.sort(d.bosses, function(a, b)
+            if a.score ~= b.score then return a.score > b.score end
+            return a.name < b.name
+        end)
+        d.byBoss, d.seen = nil, nil
+    end
+    table.sort(dungeons, function(a, b)
+        if a.players ~= b.players then return a.players > b.players end
+        if a.score ~= b.score then return a.score > b.score end
+        return a.name < b.name
+    end)
+    return { members = list, dungeons = dungeons }
+end
+
 function Plan.Build(players)
     local list = prepare(players)
     local cost = matrix(list)
