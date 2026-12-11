@@ -74,6 +74,12 @@ local function button(parent, label, onClick)
     return b
 end
 
+local function mark(b, on)
+    if on then b:LockHighlight() else b:UnlockHighlight() end
+    local fs = b:GetFontString()
+    if fs then fs:SetTextColor(1, on and 1 or 0.82, on and 1 or 0) end
+end
+
 local function fit(b, label)
     b:SetText(label)
     local fs = b:GetFontString()
@@ -162,9 +168,13 @@ local function filtered(players)
     local out = {}
     for i, p in ipairs(players) do
         local copy, items = {}, {}
+        local flagged = false
         for k, v in pairs(p) do copy[k] = v end
         for _, it in ipairs(p.items or {}) do
-            if it.rank == 1 then items[#items + 1] = it end
+            if it.top then flagged = true end
+        end
+        for _, it in ipairs(p.items or {}) do
+            if it.top or (not flagged and it.rank == 1) then items[#items + 1] = it end
         end
         copy.items = items
         out[i] = copy
@@ -417,6 +427,13 @@ local function teamRows()
         if p.plays then playing[#playing + 1] = p end
     end
     add(rows, { kind = "title", left = L["Team"], right = L["%d members, %d online"]:format(#list, online), rightWidth = 220, font = "GameFontNormalLarge", bg = BG_TITLE, height = 26 })
+    local specs = G:Specs()
+    if #specs > 1 then
+        local title, chosen = G:Spec()
+        local name = HB.L and HB.L[title] or title
+        if not chosen then name = name .. " (" .. L["Automatic"] .. ")" end
+        add(rows, { kind = "action", action = "spec", icon = PLUS, indent = 4, left = "|cffffd200" .. L["Your list for pool and team: %s"]:format("|cffffffff" .. name .. "|r") .. "|r", right = "|cff808080" .. L["click to change"] .. "|r", rightWidth = 130 })
+    end
     if #list < 2 then
         hint(rows, L["Your team is empty. Get players into your pool, then add them to the team. A team stays after a relog, and you keep seeing what everyone needs."])
     end
@@ -489,6 +506,16 @@ local function rowClick(self, mouse)
     if not m then return end
     if m.member then
         if mouse == "RightButton" then G:TeamRemove(m.member) else G:TeamToggle(m.member) end
+    elseif m.action == "spec" then
+        local specs, current, chosen = G:Specs(), G:Spec()
+        local nextTitle = specs[1]
+        if chosen then
+            nextTitle = nil
+            for i, title in ipairs(specs) do
+                if title == current then nextTitle = specs[i + 1] end
+            end
+        end
+        G:SetSpec(nextTitle)
     elseif m.action == "add" then
         G:TeamAddPool()
     elseif m.action == "ping" then
@@ -580,7 +607,7 @@ local function poolLines(players)
     local lines = { "|cffffd200" .. L["Pool"] .. "|r  " .. L["%d players"]:format(#players), "" }
     for _, p in ipairs(players) do
         lines[#lines + 1] = roleIcon(p.role) .. " " .. playerName(p)
-        lines[#lines + 1] = "     |cff808080" .. (HB.L and HB.L[p.spec] or p.spec) .. ", " .. L["%d wishes"]:format(#p.items) .. "|r"
+        lines[#lines + 1] = "     |cff808080" .. (HB.L and HB.L[p.spec] or p.spec) .. ", " .. L["%d wishes"]:format(#p.items) .. (p.offline and ", " .. L["offline"] or "") .. "|r"
     end
     return lines
 end
@@ -670,6 +697,9 @@ local function build()
         Window:Refresh()
     end)
     frame.allItems:SetPoint("RIGHT", frame.bisOnly, "LEFT", -4, 0)
+    frame.filterLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    frame.filterLabel:SetPoint("RIGHT", frame.allItems, "LEFT", -6, 0)
+    frame.filterLabel:SetText(L["Show:"])
 
     local right = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
     right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, -26)
@@ -738,10 +768,10 @@ function Window:Refresh()
     end
     frame.mine:SetShown(current == "groups" and shared ~= nil)
     frame.share:SetShown(#players > 1)
-    for id, b in pairs(frame.views) do b:SetEnabled(id ~= current) end
+    for id, b in pairs(frame.views) do mark(b, id == current) end
     local bisOnly = G.db and G.db.bisOnly and true or false
-    frame.bisOnly:SetEnabled(not bisOnly)
-    frame.allItems:SetEnabled(bisOnly)
+    mark(frame.bisOnly, bisOnly)
+    mark(frame.allItems, not bisOnly)
     frame.leave:SetShown(G:Active())
     fit(frame.guild, G.guild and L["Leave guild pool"] or L["Join guild pool"])
     frame.guild:SetEnabled(G.guild or (IsInGuild and IsInGuild()) and true or false)

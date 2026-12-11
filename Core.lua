@@ -21,7 +21,7 @@ G.peers = peers
 
 local token = tostring(math.random(100000, 999999)) .. tostring(time() % 100000)
 local lastSignature, lastSent, lastReply = nil, 0, 0
-local index
+local index, cached
 
 local function plain(v)
     return HB.Plain(v)
@@ -53,26 +53,79 @@ function G:Source(id)
     if s then return s[1], s[2] end
 end
 
+function G:Specs()
+    local list = {}
+    if not HB.WithList then return list end
+    for _, spec in ipairs(HB.ClassSpecs or {}) do list[#list + 1] = spec.title end
+    return list
+end
+
+function G:Spec()
+    local chosen = self.db and self.db.spec
+    if chosen and HB.WithList then
+        for _, spec in ipairs(HB.ClassSpecs or {}) do
+            if spec.title == chosen then return chosen, true end
+        end
+    end
+    return HB.SPEC and HB.SPEC.title or "?", false
+end
+
+function G:SetSpec(title)
+    self.db.spec = title
+    cached = nil
+    self:Broadcast(true)
+    self:Changed()
+end
+
 function G:Role()
     local forced = self.db and self.db.role
     if forced then return forced end
-    local title = HB.SPEC and HB.SPEC.title or ""
+    local title = self:Spec()
     if title:find("Protection") or title:find("Bear") then return "TANK" end
     if title:find("Holy") or title:find("Restoration") or title:find("Discipline") then return "HEAL" end
     return "DPS"
 end
 
-function G:OwnItems()
-    local out, seen = {}, {}
-    if HB.off or not HB.Items then return out end
+local function byRank(a, b)
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    return a.id < b.id
+end
+
+local function collect()
+    local out, seen, bySlot = {}, {}, {}
     for _, e in ipairs(HB.Items) do
         local id = HB:ItemID(e)
-        if e.kind == "drop" and not seen[id] and #out < MAX_ITEMS and self:Source(id) and HB:Wanted(id) then
+        if e.kind == "drop" and not seen[id] and #out < MAX_ITEMS and G:Source(id) and HB:Wanted(id) then
             seen[id] = true
-            out[#out + 1] = { id = id, rank = (HB:Rank(e)) }
+            local it = { id = id, rank = (HB:Rank(e)) }
+            out[#out + 1] = it
+            local key = e.slot or "?"
+            bySlot[key] = bySlot[key] or {}
+            bySlot[key][#bySlot[key] + 1] = it
+        end
+    end
+    for key, list in pairs(bySlot) do
+        table.sort(list, byRank)
+        local slot = HB.slotByKey and HB.slotByKey[key]
+        local count = slot and slot.inv and #slot.inv or 1
+        local last
+        for i, it in ipairs(list) do
+            if i > count and it.rank ~= last then break end
+            it.top = true
+            last = it.rank
         end
     end
     return out
+end
+
+function G:OwnItems()
+    if HB.off or not HB.Items then return {} end
+    local title, chosen = self:Spec()
+    if not chosen then return collect() end
+    local now = GetTime and GetTime() or 0
+    if cached and cached.title == title and now - cached.at < 2 then return cached.items end
+    cached = { title = title, at = now, items = HB:WithList(title, collect) }
+    return cached.items
 end
 
 function G:Me()
@@ -80,7 +133,7 @@ function G:Me()
     local me = pool[ME] or { key = ME, me = true }
     me.name = plain(UnitName("player")) or "?"
     me.class = class or "?"
-    me.spec = HB.SPEC and HB.SPEC.title or "?"
+    me.spec = (self:Spec())
     me.role = self:Role()
     me.items = self:OwnItems()
     me.at = time()
@@ -118,7 +171,7 @@ end
 function G:NeedMessages()
     local me = self:Me()
     local list = {}
-    for i, it in ipairs(me.items) do list[i] = it.id .. "." .. it.rank end
+    for i, it in ipairs(me.items) do list[i] = it.id .. "." .. it.rank .. (it.top and "b" or "") end
     local body = table.concat(list, ",")
     return chunked("N", me.role .. ";" .. me.class .. ";" .. me.spec .. ";", body), body .. me.role .. me.spec
 end
@@ -190,6 +243,11 @@ function G:Players()
     local list = {}
     self:Me()
     for _, p in pairs(pool) do list[#list + 1] = p end
+    for key, saved in pairs(self:Team().members) do
+        if not pool[key] then
+            list[#list + 1] = { key = key, name = saved.name, role = saved.role, class = saved.class, spec = saved.spec, items = saved.items, at = saved.at, offline = true }
+        end
+    end
     table.sort(list, function(a, b)
         if a.me ~= b.me then return a.me == true end
         return a.name < b.name
@@ -490,9 +548,9 @@ function handlers.N(key, sender, channel, role, class, spec, part, total, body)
         G:SendTo(sender)
     end
     local items = {}
-    for id, rank in text:gmatch("(%d+)%.(%d)") do
+    for id, rank, top in text:gmatch("(%d+)%.(%d)(b?)") do
         id, rank = tonumber(id), tonumber(rank)
-        if #items < MAX_ITEMS and G:Source(id) then items[#items + 1] = { id = id, rank = rank } end
+        if #items < MAX_ITEMS and G:Source(id) then items[#items + 1] = { id = id, rank = rank, top = top == "b" or nil } end
     end
     local known = pool[key]
     if known and known.via == "WHISPER" and channel == "GUILD" then channel = "WHISPER" end
